@@ -1,0 +1,334 @@
+<#
+.SYNOPSIS
+    图片转PDF小工具 — 一键构建与 MSIX 打包脚本
+
+.DESCRIPTION
+    技术路线：WPF + .NET 10 自包含单文件发布 → 自签名 MSIX 安装包 → 可覆盖升级的分发目录。
+
+    按顺序完成：
+      1. 检查工具链（dotnet / makeappx / signtool）
+      2. 定位签名证书（signing\thumbprint.txt 或 -CertThumbprint）
+      3. 自包含发布主程序到 staging（自带 .NET 运行时，目标机无需安装）
+      4. 准备磁贴图标与 AppxManifest（版本号取自 csproj，Publisher 取自证书主题）
+      5. --probe 冒烟验证（可 -SkipProbe 跳过）
+      6. makeappx 打包 + signtool 签名（时间戳）
+      7. 输出分发目录：msix + 证书 + install-cert 脚本 + INSTALL.txt + zip
+
+.PARAMETER Configuration
+    构建配置，默认 Release。
+
+.PARAMETER OutputDir
+    产物目录，默认 <仓库根>\dist-msix。
+
+.PARAMETER SigningDir
+    签名目录（含 thumbprint.txt / Img2Pdf-CodeSigning.cer）。
+    默认依次查找 <仓库根>\signing、<仓库根>\..\signing（当前工作区布局）。
+
+.PARAMETER CertThumbprint
+    直接指定证书指纹，优先于 thumbprint.txt。
+
+.PARAMETER Version
+    覆盖版本号（如 1.3.0，脚本会补成 4 段）。默认读取 Img2Pdf.csproj 的 <Version>。
+    覆盖升级要求新版本号高于已安装版本。
+
+.PARAMETER SkipProbe
+    跳过 UI 冒烟验证。
+
+.EXAMPLE
+    pwsh -File build-msix.ps1
+
+.EXAMPLE
+    pwsh -File build-msix.ps1 -Version 1.3.0 -SkipProbe
+#>
+[CmdletBinding()]
+param(
+    [string]$Configuration = "Release",
+    [string]$OutputDir,
+    [string]$SigningDir,
+    [string]$CertThumbprint,
+    [string]$Version,
+    [switch]$SkipProbe
+)
+
+$ErrorActionPreference = "Stop"
+
+$RepoRoot   = $PSScriptRoot
+$Csproj     = Join-Path $RepoRoot "Img2Pdf.csproj"
+$MsixDir    = Join-Path $RepoRoot "msix"
+$AssetDir   = Join-Path $MsixDir "Assets"
+$StagingDir = Join-Path $MsixDir "staging"
+
+if (-not $OutputDir) { $OutputDir = Join-Path $RepoRoot "dist-msix" }
+
+function Write-Ok([string]$msg)   { Write-Host "  [OK]   $msg" -ForegroundColor Green }
+function Write-Info([string]$msg) { Write-Host "         $msg" -ForegroundColor Gray }
+function Fail([string]$msg) {
+    Write-Host "[FAILED] $msg" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host ""
+Write-Host "============================================" -ForegroundColor White
+Write-Host " 图片转PDF小工具 — MSIX 打包" -ForegroundColor White
+Write-Host "============================================" -ForegroundColor White
+Write-Info "仓库根   : $RepoRoot"
+Write-Info "输出目录 : $OutputDir"
+Write-Info "配置     : $Configuration"
+
+# ---------------------------------------------------------------------------
+# 1. 工具链
+# ---------------------------------------------------------------------------
+$dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+if (-not $dotnet) { Fail "未找到 dotnet。请安装 .NET 10 SDK：https://dot.net" }
+Write-Ok "dotnet $(dotnet --version)"
+
+$sdkBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+$makeappx = Get-ChildItem $sdkBin -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch '\\x86\\' } |
+    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+$signtool = Get-ChildItem $sdkBin -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch '\\x86\\' } |
+    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (-not $makeappx) { Fail "未找到 makeappx.exe（需要 Windows SDK）" }
+if (-not $signtool) { Fail "未找到 signtool.exe（需要 Windows SDK）" }
+Write-Ok "makeappx  $makeappx"
+Write-Ok "signtool  $signtool"
+
+# ---------------------------------------------------------------------------
+# 2. 签名证书
+# ---------------------------------------------------------------------------
+if (-not $SigningDir) {
+    foreach ($cand in @(
+        (Join-Path $RepoRoot "signing"),
+        (Join-Path (Split-Path -Parent $RepoRoot) "signing")
+    )) {
+        if (Test-Path (Join-Path $cand "thumbprint.txt")) { $SigningDir = $cand; break }
+    }
+}
+
+$thumb = $CertThumbprint
+if (-not $thumb) {
+    if (-not $SigningDir) {
+        Fail "找不到 signing\thumbprint.txt。请用 -SigningDir 指定，或用 -CertThumbprint 指定证书指纹。"
+    }
+    $thumbFile = Join-Path $SigningDir "thumbprint.txt"
+    if (-not (Test-Path $thumbFile)) { Fail "找不到 $thumbFile" }
+    $thumb = (Get-Content $thumbFile).Trim()
+}
+
+$cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $thumb } | Select-Object -First 1
+if (-not $cert) { Fail "当前用户证书存储 (Cert:\CurrentUser\My) 中找不到指纹 $thumb 的证书。" }
+if (-not $cert.HasPrivateKey) { Fail "证书 $thumb 没有私钥，无法签名。" }
+Write-Ok "证书: $($cert.Subject)  到期 $($cert.NotAfter.ToString('yyyy-MM-dd'))"
+Write-Info "指纹: $thumb"
+
+# ---------------------------------------------------------------------------
+# 3. 自包含发布
+# ---------------------------------------------------------------------------
+Write-Host ""
+Write-Host "[1/6] 发布自包含单文件主程序（win-x64，自带 .NET 运行时）" -ForegroundColor Cyan
+if (Test-Path $StagingDir) { Remove-Item $StagingDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+
+& dotnet publish $Csproj -c $Configuration -r win-x64 --self-contained true `
+    -p:PublishSingleFile=true -o $StagingDir --nologo -v q
+if ($LASTEXITCODE -ne 0) { Fail "dotnet publish 失败（退出码 $LASTEXITCODE）" }
+
+$stagedExe = Join-Path $StagingDir "Img2Pdf.exe"
+if (-not (Test-Path $stagedExe)) { Fail "发布后未找到 $stagedExe" }
+Write-Ok ("Img2Pdf.exe  {0:0.0} MB" -f ((Get-Item $stagedExe).Length / 1MB))
+
+# ---------------------------------------------------------------------------
+# 4. 图标与清单
+# ---------------------------------------------------------------------------
+Write-Host ""
+Write-Host "[2/6] 准备图标与 AppxManifest" -ForegroundColor Cyan
+
+if (-not (Test-Path (Join-Path $AssetDir "Square150x150Logo.png"))) {
+    Write-Info "生成磁贴图标…"
+    New-Item -ItemType Directory -Force -Path $AssetDir | Out-Null
+    Add-Type -AssemblyName System.Drawing
+    function New-Tile([int]$w, [int]$h, [string]$name, [string]$text) {
+        $bmp = New-Object System.Drawing.Bitmap($w, $h)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+        $g.Clear([System.Drawing.Color]::FromArgb(0x2F, 0x6F, 0xEB))
+        $px = [Math]::Max(8, [int]($h * 0.26))
+        $font = New-Object System.Drawing.Font("Segoe UI", $px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+        $sf = New-Object System.Drawing.StringFormat
+        $sf.Alignment = [System.Drawing.StringAlignment]::Center
+        $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+        $rect = New-Object System.Drawing.RectangleF(0, 0, $w, $h)
+        $g.DrawString($text, $font, [System.Drawing.Brushes]::White, $rect, $sf)
+        $g.Dispose()
+        $bmp.Save((Join-Path $AssetDir $name), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+    }
+    New-Tile 50 50 "StoreLogo.png" "PDF"
+    New-Tile 44 44 "Square44x44Logo.png" "PDF"
+    New-Tile 150 150 "Square150x150Logo.png" "PDF"
+    New-Tile 310 310 "Square310x310Logo.png" "PDF"
+    New-Tile 310 150 "Wide310x150Logo.png" "Img2Pdf"
+}
+Copy-Item $AssetDir (Join-Path $StagingDir "Assets") -Recurse -Force
+
+# 版本号：参数优先，否则读 csproj，补成 4 段
+if (-not $Version) {
+    $m = [regex]::Match((Get-Content $Csproj -Raw), '<Version>([^<]+)</Version>')
+    if (-not $m.Success) { Fail "csproj 中找不到 <Version>" }
+    $Version = $m.Groups[1].Value
+}
+$verParts = @($Version -split '\.')
+while ($verParts.Count -lt 4) { $verParts += '0' }
+if ($verParts.Count -gt 4) { Fail "版本号格式不正确：$Version" }
+$pkgVer = ($verParts -join '.')
+if ($pkgVer -notmatch '^\d+\.\d+\.\d+\.\d+$') { Fail "版本号格式不正确：$Version" }
+
+$manifest = Get-Content (Join-Path $MsixDir "AppxManifest.xml") -Raw -Encoding UTF8
+$manifest = [regex]::Replace($manifest, '(<Identity[\s\S]*?Version=")[^"]+', '${1}' + $pkgVer)
+$manifest = [regex]::Replace($manifest, 'Publisher="[^"]*"', 'Publisher="' + $cert.Subject + '"')
+$manifest = [regex]::Replace($manifest, '(<Application\s+Id="Img2Pdf"\s+Executable=")[^"]+', '${1}Img2Pdf.exe')
+[System.IO.File]::WriteAllText(
+    (Join-Path $StagingDir "AppxManifest.xml"), $manifest,
+    (New-Object System.Text.UTF8Encoding($false)))
+Write-Ok "版本 $pkgVer，Publisher = $($cert.Subject)"
+
+# ---------------------------------------------------------------------------
+# 5. 冒烟验证
+# ---------------------------------------------------------------------------
+Write-Host ""
+Write-Host "[3/6] UI 冒烟（--probe）" -ForegroundColor Cyan
+if ($SkipProbe) {
+    Write-Info "已跳过（-SkipProbe）"
+} else {
+    $probe = Start-Process -FilePath $stagedExe -ArgumentList "--probe" -Wait -PassThru -WindowStyle Hidden
+    if ($probe.ExitCode -eq 0) {
+        Write-Ok "窗口可正常初始化"
+    } else {
+        Fail "--probe 失败（退出码 $($probe.ExitCode)）"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 6. 打包 + 签名
+# ---------------------------------------------------------------------------
+Write-Host ""
+Write-Host "[4/6] makeappx 打包" -ForegroundColor Cyan
+if (-not (Test-Path $OutputDir)) { New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null }
+Get-ChildItem $OutputDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+$msixName = "Img2Pdf_${pkgVer}_x64.msix"
+$msixPath = Join-Path $OutputDir $msixName
+& $makeappx pack /d $StagingDir /p $msixPath /o
+if ($LASTEXITCODE -ne 0) { Fail "makeappx 打包失败（退出码 $LASTEXITCODE）" }
+Write-Ok ("$msixName  {0:0.0} MB" -f ((Get-Item $msixPath).Length / 1MB))
+
+Write-Host ""
+Write-Host "[5/6] signtool 签名" -ForegroundColor Cyan
+& $signtool sign /sha1 $thumb /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com $msixPath
+if ($LASTEXITCODE -ne 0) { Fail "signtool 签名失败（退出码 $LASTEXITCODE）" }
+& $signtool verify /pa $msixPath | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Ok "签名验证通过" }
+else { Write-Info "signtool verify /pa 未通过（证书仅被当前用户信任时属正常）" }
+
+# ---------------------------------------------------------------------------
+# 7. 分发目录
+# ---------------------------------------------------------------------------
+Write-Host ""
+Write-Host "[6/6] 生成分发目录" -ForegroundColor Cyan
+
+# 公钥证书（从证书存储导出，保证与签名证书一致）
+[System.IO.File]::WriteAllBytes(
+    (Join-Path $OutputDir "Img2Pdf-CodeSigning.cer"),
+    $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+
+# 安装证书脚本：
+# MSIX 部署只认「本地计算机」信任库，当前用户信任库不够（0x800B0109），
+# 因此需要管理员权限 + UAC 提权。脚本用 UTF-8 带 BOM，兼容 Windows PowerShell 5.1 中文。
+$certPs1 = @'
+$ErrorActionPreference = 'Stop'
+$cer = Join-Path $PSScriptRoot 'Img2Pdf-CodeSigning.cer'
+if (-not (Test-Path $cer)) {
+    Write-Host '未找到 Img2Pdf-CodeSigning.cer' -ForegroundColor Red
+    Read-Host '按回车退出'
+    exit 1
+}
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    Write-Host '需要管理员权限来安装信任证书，请在弹出的 UAC 窗口点「是」…'
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
+    $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList $argLine
+    exit $p.ExitCode
+}
+
+$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($cer)
+$s = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPeople', 'LocalMachine')
+$s.Open('ReadWrite')
+if (-not ($s.Certificates | Where-Object { $_.Thumbprint -eq $c.Thumbprint })) { $s.Add($c) }
+$s.Close()
+Write-Host ''
+Write-Host '证书已安装到「本地计算机 -> 受信任的人」。现在可以双击 .msix 文件安装 图片转PDF小工具。' -ForegroundColor Green
+Read-Host '按回车退出'
+'@
+[System.IO.File]::WriteAllText(
+    (Join-Path $OutputDir "install-cert.ps1"), $certPs1,
+    (New-Object System.Text.UTF8Encoding($true)))
+
+$bat = @'
+@echo off
+chcp 65001 >nul
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-cert.ps1"
+'@
+[System.IO.File]::WriteAllText(
+    (Join-Path $OutputDir "install-cert.bat"), $bat,
+    (New-Object System.Text.UTF8Encoding($false)))
+
+$readme = @"
+图片转PDF小工具 安装说明
+=========================
+
+1. 双击 install-cert.bat，安装信任证书（只需一次；会弹 UAC，点「是」）。
+2. 双击 $msixName，系统会打开「应用安装程序」，点「安装」。
+3. 安装完成后，从开始菜单搜索「图片转PDF小工具」即可启动；以后无需再运行前两步。
+
+覆盖安装 / 升级
+---------------
+- 以后拿到新版 .msix，直接双击安装即可覆盖升级（无需再装证书，数据不受影响）。
+- 新版需使用同一张证书签名、且版本号高于旧版。
+
+说明
+----
+- 证书是自签名证书，只用于证明该安装包来自作者；
+  安装后此证书签名的所有后续版本都可直接安装。
+- 需要 Windows 10 (1809 及以上) / Windows 11，以及安装时的管理员权限（仅第一次装证书）。
+- 安装包自带 .NET 运行时，无需额外安装任何依赖（约 50+ MB 属正常）。
+- 卸载：设置 → 应用 → 已安装的应用 → 图片转PDF小工具 → 卸载。
+"@
+[System.IO.File]::WriteAllText(
+    (Join-Path $OutputDir "INSTALL.txt"), $readme,
+    (New-Object System.Text.UTF8Encoding($true)))
+
+# 打包成便于直接发送的 zip（文件名保持 ASCII，避免压缩包编码问题）
+$zipPath = Join-Path $OutputDir "Img2Pdf_msix_package.zip"
+Compress-Archive -Path @(
+    (Join-Path $OutputDir $msixName),
+    (Join-Path $OutputDir "Img2Pdf-CodeSigning.cer"),
+    (Join-Path $OutputDir "install-cert.bat"),
+    (Join-Path $OutputDir "install-cert.ps1"),
+    (Join-Path $OutputDir "INSTALL.txt")
+) -DestinationPath $zipPath -Force
+
+Remove-Item $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
+
+Write-Host ""
+Write-Host "完成，产物在 $OutputDir：" -ForegroundColor Green
+Get-ChildItem $OutputDir | Sort-Object Name | ForEach-Object {
+    $size = if ($_.Length -ge 1MB) { "{0,8:0.00} MB" -f ($_.Length / 1MB) }
+            else { "{0,8:0.0} KB" -f ($_.Length / 1KB) }
+    Write-Host ("  {0}  {1}" -f $size, $_.Name)
+}
+Write-Host ""
+Write-Host "分发：把 Img2Pdf_msix_package.zip 发给对方即可。" -ForegroundColor Gray
