@@ -10,7 +10,7 @@
     <!-- 程序集信息 -->
     <AssemblyName>Img2Pdf</AssemblyName>
     <RootNamespace>Img2Pdf</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>图片转PDF小工具</Product>
     <AssemblyTitle>图片转PDF小工具</AssemblyTitle>
     <Description>图片转PDF小工具 — 拖拽排序 · 旋转 · 裁剪</Description>
