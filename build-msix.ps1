@@ -34,6 +34,12 @@
 .PARAMETER SkipProbe
     跳过 UI 冒烟验证。
 
+.PARAMETER BuildToolsVersion
+    本机未安装 Windows SDK 时，自动下载的 Microsoft.Windows.SDK.BuildTools NuGet 版本。
+
+.PARAMETER Yes
+    跳过构建前的确认提示（用于自动化/CI）。
+
 .EXAMPLE
     pwsh -File build-msix.ps1
 
@@ -47,7 +53,9 @@ param(
     [string]$SigningDir,
     [string]$CertThumbprint,
     [string]$Version,
-    [switch]$SkipProbe
+    [switch]$SkipProbe,
+    [string]$BuildToolsVersion = "10.0.26100.9457",
+    [switch]$Yes
 )
 
 $ErrorActionPreference = "Stop"
@@ -82,13 +90,47 @@ $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) { Fail "未找到 dotnet。请安装 .NET 10 SDK：https://dot.net" }
 Write-Ok "dotnet $(dotnet --version)"
 
-$sdkBin = "C:\Program Files (x86)\Windows Kits\10\bin"
-$makeappx = Get-ChildItem $sdkBin -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch '\\x86\\' } |
-    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-$signtool = Get-ChildItem $sdkBin -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch '\\x86\\' } |
-    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+$sdkToolsRoot = Join-Path $env:LOCALAPPDATA "Img2Pdf\tools\WindowsSDKBuildTools"
+
+function Find-SdkTool([string]$name) {
+    $dirs = @(
+        "C:\Program Files (x86)\Windows Kits\10\bin",
+        "C:\Program Files\Windows Kits\10\bin",
+        $sdkToolsRoot
+    ) | Where-Object { Test-Path $_ }
+    foreach ($d in $dirs) {
+        $hit = Get-ChildItem $d -Recurse -Filter $name -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch '\\x86\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+        if ($hit) { return $hit }
+    }
+    return $null
+}
+
+$makeappx = Find-SdkTool "makeappx.exe"
+$signtool = Find-SdkTool "signtool.exe"
+
+if (-not $makeappx -or -not $signtool) {
+    Write-Info "未找到 Windows SDK（makeappx/signtool），下载 Microsoft.Windows.SDK.BuildTools $BuildToolsVersion …"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-Item -ItemType Directory -Force -Path $sdkToolsRoot | Out-Null
+    $pkgDir = Join-Path $sdkToolsRoot $BuildToolsVersion
+    $nupkg = Join-Path $env:TEMP "microsoft.windows.sdk.buildtools.$BuildToolsVersion.nupkg"
+    $url = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/$BuildToolsVersion/microsoft.windows.sdk.buildtools.$BuildToolsVersion.nupkg"
+    try {
+        $oldProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri $url -OutFile $nupkg -UseBasicParsing
+        $ProgressPreference = $oldProgress
+        if (Test-Path $pkgDir) { Remove-Item $pkgDir -Recurse -Force }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg, $pkgDir)
+        Remove-Item $nupkg -Force -ErrorAction SilentlyContinue
+    } catch {
+        Fail "下载 Windows SDK BuildTools 失败：$($_.Exception.Message)`n  请安装 Windows SDK，或网络可用后重试。"
+    }
+    $makeappx = Find-SdkTool "makeappx.exe"
+    $signtool = Find-SdkTool "signtool.exe"
+}
 if (-not $makeappx) { Fail "未找到 makeappx.exe（需要 Windows SDK）" }
 if (-not $signtool) { Fail "未找到 signtool.exe（需要 Windows SDK）" }
 Write-Ok "makeappx  $makeappx"
@@ -121,6 +163,51 @@ if (-not $cert) { Fail "当前用户证书存储 (Cert:\CurrentUser\My) 中找�
 if (-not $cert.HasPrivateKey) { Fail "证书 $thumb 没有私钥，无法签名。" }
 Write-Ok "证书: $($cert.Subject)  到期 $($cert.NotAfter.ToString('yyyy-MM-dd'))"
 Write-Info "指纹: $thumb"
+
+# ---------------------------------------------------------------------------
+# 版本号：参数优先，否则读 csproj，补成 4 段
+# ---------------------------------------------------------------------------
+if (-not $Version) {
+    $m = [regex]::Match((Get-Content $Csproj -Raw), '<Version>([^<]+)</Version>')
+    if (-not $m.Success) { Fail "csproj 中找不到 <Version>" }
+    $Version = $m.Groups[1].Value
+}
+$verParts = @($Version -split '\.')
+while ($verParts.Count -lt 4) { $verParts += '0' }
+if ($verParts.Count -gt 4) { Fail "版本号格式不正确：$Version" }
+$pkgVer = ($verParts -join '.')
+if ($pkgVer -notmatch '^\d+\.\d+\.\d+\.\d+$') { Fail "版本号格式不正确：$Version" }
+$msixName = "Img2Pdf_${pkgVer}_x64.msix"
+
+# ---------------------------------------------------------------------------
+# 构建前确认
+# ---------------------------------------------------------------------------
+Write-Host ""
+Write-Host "============================================" -ForegroundColor White
+Write-Host " 即将开始构建，请确认以下信息" -ForegroundColor Yellow
+Write-Host "============================================" -ForegroundColor White
+Write-Info "版本号    : $Version  ->  包版本 $pkgVer"
+Write-Info "构建配置  : $Configuration"
+Write-Info "输出目录  : $OutputDir"
+Write-Info "安装包    : $msixName"
+Write-Info "分发压缩包: Img2Pdf_msix_package.zip"
+Write-Info "签名证书  : $($cert.Subject)"
+Write-Info "证书指纹  : $thumb"
+Write-Info "证书到期  : $($cert.NotAfter.ToString('yyyy-MM-dd'))"
+Write-Info "UI 冒烟   : $(if ($SkipProbe) { '跳过（-SkipProbe）' } else { '启用（--probe）' })"
+if ((Test-Path $OutputDir) -and (Get-ChildItem $OutputDir -Force -ErrorAction SilentlyContinue)) {
+    Write-Info "注意      : 输出目录内现有文件会被清空"
+}
+Write-Host ""
+if ($Yes) {
+    Write-Info "已指定 -Yes，跳过确认。"
+} else {
+    $ans = Read-Host "按回车开始构建，输入 N 取消"
+    if ($ans.Trim().ToLowerInvariant() -match '^(n|no|q|取消)$') {
+        Write-Host "已取消，未做任何修改。" -ForegroundColor Yellow
+        exit 0
+    }
+}
 
 # ---------------------------------------------------------------------------
 # 3. 自包含发布
@@ -173,18 +260,6 @@ if (-not (Test-Path (Join-Path $AssetDir "Square150x150Logo.png"))) {
 }
 Copy-Item $AssetDir (Join-Path $StagingDir "Assets") -Recurse -Force
 
-# 版本号：参数优先，否则读 csproj，补成 4 段
-if (-not $Version) {
-    $m = [regex]::Match((Get-Content $Csproj -Raw), '<Version>([^<]+)</Version>')
-    if (-not $m.Success) { Fail "csproj 中找不到 <Version>" }
-    $Version = $m.Groups[1].Value
-}
-$verParts = @($Version -split '\.')
-while ($verParts.Count -lt 4) { $verParts += '0' }
-if ($verParts.Count -gt 4) { Fail "版本号格式不正确：$Version" }
-$pkgVer = ($verParts -join '.')
-if ($pkgVer -notmatch '^\d+\.\d+\.\d+\.\d+$') { Fail "版本号格式不正确：$Version" }
-
 $manifest = Get-Content (Join-Path $MsixDir "AppxManifest.xml") -Raw -Encoding UTF8
 $manifest = [regex]::Replace($manifest, '(<Identity[\s\S]*?Version=")[^"]+', '${1}' + $pkgVer)
 $manifest = [regex]::Replace($manifest, 'Publisher="[^"]*"', 'Publisher="' + $cert.Subject + '"')
@@ -216,9 +291,13 @@ if ($SkipProbe) {
 Write-Host ""
 Write-Host "[4/6] makeappx 打包" -ForegroundColor Cyan
 if (-not (Test-Path $OutputDir)) { New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null }
+# 输出目录会被清空重建，禁止指向仓库根或盘符根，避免误删
+$outFull = [System.IO.Path]::GetFullPath($OutputDir).TrimEnd('\')
+$repoFull = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
+$rootFull = [System.IO.Path]::GetPathRoot($outFull).TrimEnd('\')
+if ($outFull -eq $repoFull -or $outFull -eq $rootFull) { Fail "OutputDir 不能是仓库根或盘符根目录：$OutputDir" }
 Get-ChildItem $OutputDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
-$msixName = "Img2Pdf_${pkgVer}_x64.msix"
 $msixPath = Join-Path $OutputDir $msixName
 & $makeappx pack /d $StagingDir /p $msixPath /o
 if ($LASTEXITCODE -ne 0) { Fail "makeappx 打包失败（退出码 $LASTEXITCODE）" }

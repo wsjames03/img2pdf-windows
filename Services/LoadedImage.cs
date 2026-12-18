@@ -64,10 +64,16 @@ public sealed class LoadedImage
     /// <summary>获取全分辨率位图（用于预览和重新编码）。</summary>
     public BitmapSource GetFullBitmap()
     {
-        _frame ??= BitmapFrame.Create(
-            new MemoryStream(OriginalBytes, writable: false),
-            BitmapCreateOptions.PreservePixelFormat,
-            BitmapCacheOption.OnLoad);
+        if (_frame is null)
+        {
+            var frame = BitmapFrame.Create(
+                new MemoryStream(OriginalBytes, writable: false),
+                BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnLoad);
+            // 冻结后可在导出后台线程安全访问（未冻结的 Freezable 绑定在创建它的 UI 线程）
+            if (frame.CanFreeze) frame.Freeze();
+            _frame = frame;
+        }
         return _frame;
     }
 
@@ -104,24 +110,50 @@ public sealed class LoadedImage
     /// <summary>把位图转换成 PDF 可用的原始像素（RGB 或 Gray）与通道数。</summary>
     public static (byte[] raw, int components) ToPdfPixels(BitmapSource source)
     {
-        BitmapSource src = source;
-        if (src.Format != PixelFormats.Bgr24)
+        int w = source.PixelWidth, h = source.PixelHeight;
+        byte[] rgb;
+
+        if (HasAlpha(source.Format))
         {
-            src = new FormatConvertedBitmap(src, PixelFormats.Bgr24, null, 0);
+            // PDF 图像不支持透明：把透明区域合成到白色背景
+            BitmapSource straight = source.Format == PixelFormats.Bgra32
+                ? source
+                : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+
+            int stride4 = w * 4;
+            var bgra = new byte[stride4 * h];
+            straight.CopyPixels(bgra, stride4, 0);
+
+            rgb = new byte[w * h * 3];
+            for (int i = 0, j = 0; i < bgra.Length; i += 4, j += 3)
+            {
+                int a = bgra[i + 3];
+                int inv = 255 - a;
+                rgb[j] = (byte)((bgra[i + 2] * a + 255 * inv + 127) / 255);
+                rgb[j + 1] = (byte)((bgra[i + 1] * a + 255 * inv + 127) / 255);
+                rgb[j + 2] = (byte)((bgra[i] * a + 255 * inv + 127) / 255);
+            }
         }
-
-        int w = src.PixelWidth, h = src.PixelHeight;
-        int stride = w * 3;
-        var bgr = new byte[stride * h];
-        src.CopyPixels(bgr, stride, 0);
-
-        // PDF DeviceRGB 期望 RGB 顺序，这里做一次交换
-        var rgb = new byte[bgr.Length];
-        for (int i = 0; i < bgr.Length; i += 3)
+        else
         {
-            rgb[i] = bgr[i + 2];
-            rgb[i + 1] = bgr[i + 1];
-            rgb[i + 2] = bgr[i];
+            BitmapSource src = source;
+            if (src.Format != PixelFormats.Bgr24)
+            {
+                src = new FormatConvertedBitmap(src, PixelFormats.Bgr24, null, 0);
+            }
+
+            int stride = w * 3;
+            var bgr = new byte[stride * h];
+            src.CopyPixels(bgr, stride, 0);
+
+            // PDF DeviceRGB 期望 RGB 顺序，这里做一次交换
+            rgb = new byte[bgr.Length];
+            for (int i = 0; i < bgr.Length; i += 3)
+            {
+                rgb[i] = bgr[i + 2];
+                rgb[i + 1] = bgr[i + 1];
+                rgb[i + 2] = bgr[i];
+            }
         }
 
         // 若图像完全灰度，转为单通道以减小体积
@@ -134,6 +166,15 @@ public sealed class LoadedImage
         }
 
         return (rgb, 3);
+    }
+
+    private static bool HasAlpha(PixelFormat format)
+    {
+        var masks = format.Masks;
+        if (masks is null || masks.Count < 4) return false;
+        foreach (byte b in masks[3].Mask)
+            if (b != 0) return true;
+        return false;
     }
 
     private static bool IsGrayscale(byte[] rgb)

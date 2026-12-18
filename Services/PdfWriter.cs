@@ -31,8 +31,6 @@ public sealed class PdfPageData
     public PageSizePt? PageSize { get; init; }
     /// <summary>页面四周留白（pt），图像按比例铺满可用区域。</summary>
     public double MarginPt { get; init; }
-    /// <summary>裁剪矩形（归一化 0..1，相对图像自身坐标）；null 表示不裁剪。</summary>
-    public CropRect? Crop { get; init; }
 }
 
 /// <summary>归一化裁剪区域，原点在图像左上角。</summary>
@@ -45,7 +43,7 @@ public readonly record struct CropRect(double X, double Y, double W, double H)
 /// <summary>
 /// 零依赖 PDF 写入器。使用 PDF 1.4 子集，xref 表 + trailer。
 /// JPEG 以 /DCTDecode 内嵌（不重编码，无损）；其他像素数据以 /FlateDecode 内嵌。
-/// 旋转与裁剪通过变换矩阵表达，同样不触碰像素。
+/// 旋转通过页面 /Rotate 属性表达，同样不触碰像素。裁剪由 PdfExporter 在像素级完成。
 /// </summary>
 public static class PdfWriter
 {
@@ -69,19 +67,19 @@ public static class PdfWriter
             pageIds.Add(pageId);
 
             // ---- 计算页面尺寸与绘制矩形 ----
-            var pageSize = p.PageSize ?? DerivePageSize(p, 0);
+            // /Rotate 是阅读器「显示时」顺时针旋转整页，MediaBox 与内容流都处在未旋转的页面空间：
+            // - 跟随原图：MediaBox 直接按原图像素比例生成，/Rotate 后显示尺寸自动互换；
+            // - 固定纸张：A4/A3/Letter 表示「显示后的页面尺寸」，因此旋转 90/270 时需先交换 MediaBox 宽高。
+            var pageSize = p.PageSize ?? DerivePageSize(p);
+            if (p.PageSize is not null && p.Rotate % 180 != 0)
+                pageSize = new PageSizePt(pageSize.Height, pageSize.Width);
             double margin = Math.Max(0, p.MarginPt);
             double availW = Math.Max(1, pageSize.Width - margin * 2);
             double availH = Math.Max(1, pageSize.Height - margin * 2);
 
-            // 图像可见尺寸（考虑裁剪后再参与缩放）
-            double visW = p.PixelWidth * (p.Crop?.W ?? 1.0);
-            double visH = p.PixelHeight * (p.Crop?.H ?? 1.0);
-            if (visW <= 0 || visH <= 0) { visW = p.PixelWidth; visH = p.PixelHeight; }
-
-            double scale = Math.Min(availW / visW, availH / visH);
-            double drawW = visW * scale;
-            double drawH = visH * scale;
+            double scale = Math.Min(availW / p.PixelWidth, availH / p.PixelHeight);
+            double drawW = p.PixelWidth * scale;
+            double drawH = p.PixelHeight * scale;
             double drawX = margin + (availW - drawW) / 2.0;
             double drawY = margin + (availH - drawH) / 2.0;
 
@@ -153,7 +151,7 @@ public static class PdfWriter
 
         if (!string.IsNullOrWhiteSpace(title))
         {
-            W($" /Info << /Title ({EscapePdfString(title)}) /Producer (Img2Pdf) >>");
+            W($" /Info << /Title {PdfTextString(title)} /Producer (Img2Pdf) >>");
         }
         else
         {
@@ -163,54 +161,30 @@ public static class PdfWriter
         W($"startxref\n{xrefPos}\n%%EOF\n");
     }
 
-    /// <summary>根据图像比例推导页面尺寸：长边映射为 A4 长边。</summary>
-    private static PageSizePt DerivePageSize(PdfPageData p, double margin)
+    /// <summary>根据未旋转的图像比例推导 MediaBox 尺寸：长边映射为 A4 长边。</summary>
+    private static PageSizePt DerivePageSize(PdfPageData p)
     {
         const double longEdge = 841.89;
         double w = p.PixelWidth, h = p.PixelHeight;
-        // 旋转 90/270 时交换宽高
-        if (p.Rotate % 180 != 0) (w, h) = (h, w);
         if (w >= h) return new PageSizePt(longEdge, longEdge * h / w);
         return new PageSizePt(longEdge * w / h, longEdge);
     }
 
-    /// <summary>生成图像绘制指令：先按裁剪框缩放平移，再放置到页面。</summary>
+    /// <summary>生成图像绘制指令：把图像缩放到 drawW × drawH 并平移到 drawX, drawY。</summary>
     private static string BuildContent(PdfPageData p, double drawX, double drawY, double drawW, double drawH)
     {
-        var sb = new StringBuilder();
-        sb.Append("q\n");
-
-        // 页面坐标系中放置图像：把它缩放到 drawW × drawH 并平移到 drawX,drawY
-        sb.Append($"{F(drawW)} 0 0 {F(drawH)} {F(drawX)} {F(drawY)} cm\n");
-
-        // 裁剪：用裁剪路径限制可见区域；裁剪框是图像内归一化矩形，需要在图像单位坐标系中处理。
-        // 简化做法：整体缩放因子已经隐含在 cm 中，这里用 clip 在页面坐标里切。
-        if (p.Crop is { } crop && !crop.IsFull)
-        {
-            double cx = drawX + crop.X * drawW;
-            double cy = drawY + (1 - crop.Y - crop.H) * drawH;
-            double cw = crop.W * drawW;
-            double ch = crop.H * drawH;
-            sb.Append($"{F(cx)} {F(cy)} {F(cw)} {F(ch)} re W n\n");
-        }
-
-        // 图像自身坐标系 0..1，铺满裁剪后可见区域
-        // 通过单位变换映射到裁剪区
-        double ix = 0, iy = 0, iw = 1, ih = 1;
-        if (p.Crop is { } c && !c.IsFull)
-        {
-            ix = c.X; iy = 1 - c.Y - c.H; iw = c.W; ih = c.H;
-        }
-        sb.Append($"{F(iw)} 0 0 {F(ih)} {F(ix)} {F(iy)} cm\n");
-        sb.Append("/Im0 Do\n");
-        sb.Append("Q\n");
-        return sb.ToString();
+        return $"q\n{F(drawW)} 0 0 {F(drawH)} {F(drawX)} {F(drawY)} cm\n/Im0 Do\nQ\n";
     }
 
     private static string F(double v) => v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
 
-    private static string EscapePdfString(string s) =>
-        s.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)");
+    /// <summary>PDF 文本字符串（UTF-16BE 十六进制，带 BOM），正确处理中文等非 ASCII 字符。</summary>
+    private static string PdfTextString(string s)
+    {
+        var sb = new StringBuilder("<FEFF", 6 + s.Length * 4);
+        foreach (char ch in s) sb.Append(((int)ch).ToString("X4"));
+        return sb.Append('>').ToString();
+    }
 
     // ---------- 图像数据准备 ----------
 

@@ -29,7 +29,7 @@ WPF + .NET 10，**零第三方 NuGet 依赖**，PDF 生成器自研；打包为�
 |---|---|---|
 | 界面 | WPF（`net10.0-windows`, `UseWPF`） | 系统自带能力，无第三方 UI 库 |
 | 图片解码 | WIC（`BitmapDecoder` / `BitmapFrame`） | 系统内置编解码器 |
-| PDF 生成 | 自研 `Services/PdfWriter.cs` | PDF 1.4 子集：Catalog/Pages/Page/Contents/Image + xref + trailer；`/DCTDecode` 嵌 JPEG、`/FlateDecode` 嵌像素（自带 zlib 头与 Adler-32）；旋转用 `/Rotate` + 变换矩阵；裁剪在像素级 `CroppedBitmap` 后按原图坐标系写入 |
+| PDF 生成 | 自研 `Services/PdfWriter.cs` | PDF 1.4 子集：Catalog/Pages/Page/Contents/Image + xref + trailer；`/DCTDecode` 嵌 JPEG、`/FlateDecode` 嵌像素（自带 zlib 头与 Adler-32）；旋转用 `/Rotate`（不触碰像素，MediaBox 保持未旋转坐标）；裁剪在像素级 `CroppedBitmap` 后写入 |
 | 发布 | `dotnet publish -r win-x64 --self-contained true -p:PublishSingleFile=true` | 自包含单文件（自带 .NET 运行时），目标机器**无需安装任何依赖**，不需要启动器/引导器，只有一个 exe |
 | 分发 | 自签名 **MSIX**（Full Trust） | 清单入口直接指向 `Img2Pdf.exe`；开始菜单快捷方式名 = 清单 DisplayName「图片转PDF小工具」 |
 | 信任 | 自签名代码签名证书 | 首次使用需把证书装到**本地计算机 → 受信任的人**（`LocalMachine\TrustedPeople`，需管理员/UAC 一次）；之后此证书签名的新版本直接安装 |
@@ -55,7 +55,6 @@ Img2Pdf/
   Services/PdfWriter.cs     零依赖 PDF 生成器
   Services/PdfExporter.cs   页面 → PDF 数据（JPEG 直嵌 / 像素 Flate；裁剪坐标映射）
   Services/LoadedImage.cs   WIC 解码、缩略图、渐进式 JPEG 检测、灰度检测
-  Services/RuntimeCheck.cs  运行时检测与 winget 辅助（旧引导方案遗留，未使用）
   SelfTest.cs               --selftest 回归测试（PDF 结构 + 旋转/裁剪/尺寸/PNG 用例）
   UiShot.cs                 --shot 离屏渲染界面为 PNG
   msix/AppxManifest.xml     MSIX 清单模板（版本号、Publisher 由脚本动态填入）
@@ -84,7 +83,7 @@ dotnet run --project Img2Pdf.csproj -- a.jpg b.png
 ### 前置条件
 
 - .NET 10 SDK
-- Windows SDK 的 `makeappx.exe` / `signtool.exe`（`C:\Program Files (x86)\Windows Kits\10\bin\<版本>\x64\`）
+- Windows SDK 的 `makeappx.exe` / `signtool.exe`（`C:\Program Files (x86)\Windows Kits\10\bin\<版本>\x64\`）；本机未安装时脚本会自动从 NuGet 下载 `Microsoft.Windows.SDK.BuildTools` 到 `%LOCALAPPDATA%\Img2Pdf\tools` 并解压使用，无需管理员权限
 - 签名证书在当前用户证书存储 `Cert:\CurrentUser\My` 中（含私钥）
 - 证书指纹文件：`signing\thumbprint.txt`（默认查找仓库内 `signing\` 或上一级 `..\signing\`，如当前工作区布局）
 
@@ -143,7 +142,7 @@ pwsh -File build-msix.ps1 -SigningDir .\signing -OutputDir .\dist-msix
 | 项 | 值 |
 |---|---|
 | 主题 | `CN=Img2Pdf Dev, O=Img2Pdf, C=CN` |
-| 指纹 | `164A1118D687B7FD0A039C2CC07BE81E78AA61C0` |
+| 指纹 | `A75C44F156DAC34F478FB4EA4CFAA047EAB44905` |
 | 算法 | RSA 3072 / SHA256，Code Signing |
 | 有效期 | 2026-12-18 → 2029-12-18 |
 | 私钥 | `Cert:\CurrentUser\My`（不可导出） |

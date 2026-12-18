@@ -32,10 +32,13 @@ public static class SelfTest
             pages[1].Rotate = 90;
             Export(pages, Path.Combine(outDir, "t2_rotate90.pdf"), new ExportOptions());
             Verify(Path.Combine(outDir, "t2_rotate90.pdf"), 2, "旋转 90°", requireRotate: 90);
+            // 旋转 90° 时 MediaBox 保持未旋转的原图宽高比，由 /Rotate 负责显示时的旋转
+            VerifyMediaBoxAspect(Path.Combine(outDir, "t2_rotate90.pdf"), pages);
 
             // 用例 3：裁剪中间 50%
             pages[0].Crop = new CropRect(0.25, 0.25, 0.5, 0.5);
             pages[0].Rotate = 0;
+            pages[1].Rotate = 0;
             Export(pages, Path.Combine(outDir, "t3_crop.pdf"), new ExportOptions());
             Verify(Path.Combine(outDir, "t3_crop.pdf"), 2, "裁剪");
 
@@ -53,7 +56,16 @@ public static class SelfTest
             Export([pngPage], Path.Combine(outDir, "t5_png.pdf"), new ExportOptions());
             Verify(Path.Combine(outDir, "t5_png.pdf"), 1, "PNG→Flate");
 
-            // 用例 6：旋转+裁剪坐标映射（旋转后坐标系 → 原图坐标系）
+            // 用例 6：A4 + 旋转 90°：MediaBox 应为横向，/Rotate 90 显示后是纵向 A4
+            pages[1].Rotate = 90;
+            var a4rot = Path.Combine(outDir, "t6_a4_rotate90.pdf");
+            Export([pages[1]], a4rot, new ExportOptions { SizeMode = PageSizeMode.A4 });
+            Verify(a4rot, 1, "A4+旋转90°", requireRotate: 90);
+            string a4rotText = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(a4rot));
+            Assert(a4rotText.Contains("/MediaBox [0 0 841.89 595.276]"),
+                "A4+旋转90°: MediaBox 应为 841.89×595.276（旋转后显示尺寸为 595.276×841.89）");
+
+            // 用例 7：旋转+裁剪坐标映射（旋转后坐标系 → 原图坐标系）
             VerifyCropMapping();
 
             Console.WriteLine("全部用例通过。");
@@ -64,6 +76,23 @@ public static class SelfTest
             Console.WriteLine("自测失败：" + ex);
             return 1;
         }
+    }
+
+    private static void VerifyMediaBoxAspect(string path, IReadOnlyList<PageItem> pages)
+    {
+        string s = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
+        var ms = System.Text.RegularExpressions.Regex.Matches(s, @"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]");
+        Assert(ms.Count == pages.Count, $"MediaBox 数量应为 {pages.Count}，实际 {ms.Count}");
+        for (int i = 0; i < pages.Count; i++)
+        {
+            double mw = double.Parse(ms[i].Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            double mh = double.Parse(ms[i].Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            double expect = (double)pages[i].Image.PixelWidth / pages[i].Image.PixelHeight;
+            double actual = mw / mh;
+            Assert(Math.Abs(actual - expect) < 1e-3 * expect,
+                $"旋转页 MediaBox 宽高比应为原图比例 {expect:0.####}，实际 {actual:0.####}");
+        }
+        Console.WriteLine("  校验通过：旋转页 MediaBox 比例与 /Rotate 语义");
     }
 
     private static void VerifyCropMapping()

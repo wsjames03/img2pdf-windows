@@ -11,7 +11,6 @@ namespace Img2Pdf;
 public partial class CropWindow : Window
 {
     private readonly LoadedImage _image;
-    private readonly int _initialRotate;
 
     private BitmapSource? _rotated;          // 当前旋转后的位图（预览用）
     private Rect _imageRect;                // 图像在 Canvas 中的显示矩形
@@ -30,11 +29,9 @@ public partial class CropWindow : Window
     {
         InitializeComponent();
         _image = image;
-        _initialRotate = rotate;
         ResultRotate = rotate;
 
         ApplyRotation(rotate);
-        Img.Source = _rotated;
         Loaded += (_, _) => InitializeCropRect(crop);
     }
 
@@ -70,6 +67,18 @@ public partial class CropWindow : Window
         double availW = Stage.ActualWidth, availH = Stage.ActualHeight;
         if (availW < 20 || availH < 20 || _rotated == null) return;
 
+        // 窗口缩放时按归一化坐标保留裁剪框，避免它停在旧布局的像素位置
+        CropRect? keep = null;
+        if (keepCrop && _imageRect.Width > 1 && _imageRect.Height > 1 &&
+            _cropRect.Width > 0 && _cropRect.Height > 0)
+        {
+            keep = new CropRect(
+                (_cropRect.X - _imageRect.X) / _imageRect.Width,
+                (_cropRect.Y - _imageRect.Y) / _imageRect.Height,
+                _cropRect.Width / _imageRect.Width,
+                _cropRect.Height / _imageRect.Height);
+        }
+
         double s = Math.Min(availW / _rotated.PixelWidth, availH / _rotated.PixelHeight);
         s = Math.Min(s, 3.0); // 小图不要过度放大
         double w = _rotated.PixelWidth * s, h = _rotated.PixelHeight * s;
@@ -82,8 +91,18 @@ public partial class CropWindow : Window
         ImageLayer.Width = w;
         ImageLayer.Height = h;
 
-        if (!keepCrop || _cropRect.Width <= 0)
+        if (keep is { } k)
+        {
+            _cropRect = new Rect(
+                _imageRect.X + k.X * _imageRect.Width,
+                _imageRect.Y + k.Y * _imageRect.Height,
+                k.W * _imageRect.Width,
+                k.H * _imageRect.Height);
+        }
+        else
+        {
             _cropRect = _imageRect;
+        }
 
         UpdateVisuals();
     }
@@ -216,21 +235,31 @@ public partial class CropWindow : Window
     private void ApplyRatio(ref double left, ref double top, ref double right, ref double bottom)
     {
         double w = right - left, h = bottom - top;
-        if (h <= 0) return;
+        if (w <= 0 || h <= 0) return;
 
-        // 以拖动边为基准调整，保持比例
-        double targetH = w / _ratio;
-        if (_drag is DragMode.TL or DragMode.TR)
+        // 在鼠标给出的候选框内缩到目标比例，再从被拖动的角向对角方向收缩，
+        // 这样对角（锚点）保持不动，且结果不会越出图像范围。
+        if (w / h > _ratio) w = h * _ratio;
+        else h = w / _ratio;
+
+        switch (_drag)
         {
-            bottom = top + targetH;
-            if (bottom > _imageRect.Bottom) { bottom = _imageRect.Bottom; }
-            top = Math.Max(_imageRect.Top, bottom - targetH);
-        }
-        else
-        {
-            right = left + targetH * _ratio;
-            if (right > _imageRect.Right) right = _imageRect.Right;
-            left = Math.Max(_imageRect.Left, right - targetH * _ratio);
+            case DragMode.TL: // 锚定右下角
+                left = right - w;
+                top = bottom - h;
+                break;
+            case DragMode.TR: // 锚定左下角
+                right = left + w;
+                top = bottom - h;
+                break;
+            case DragMode.BL: // 锚定右上角
+                left = right - w;
+                bottom = top + h;
+                break;
+            case DragMode.BR: // 锚定左上角
+                right = left + w;
+                bottom = top + h;
+                break;
         }
     }
 

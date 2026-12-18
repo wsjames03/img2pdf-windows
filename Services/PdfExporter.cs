@@ -41,22 +41,25 @@ public static class PdfExporter
             ? MapCropToOriginal(pc, page.Rotate)
             : null;
 
-        // 关键优化：基线 JPEG 且无裁剪时，直接嵌入原始字节，完全无损
+        // 关键优化：8bit 基线 JPEG 且无裁剪时，直接嵌入原始字节，完全无损。
+        // 仅限单通道/三通道（灰度/RGB）；CMYK 等交给 WIC 解码为 RGB 再走 Flate，避免写错色彩空间。
         if (img.IsBaselineJpeg && crop is null)
         {
-            var (w, h) = JpegSize(img.OriginalBytes);
-            return new PdfPageData
+            var (w, h, jpegComps, precision) = JpegSof(img.OriginalBytes);
+            if (precision == 8 && jpegComps is 1 or 3)
             {
-                Data = img.OriginalBytes,
-                PixelWidth = w,
-                PixelHeight = h,
-                Components = JpegComponents(img.OriginalBytes),
-                Filter = "DCT",
-                Rotate = page.Rotate,
-                PageSize = size,
-                MarginPt = opt.MarginPt,
-                Crop = null,
-            };
+                return new PdfPageData
+                {
+                    Data = img.OriginalBytes,
+                    PixelWidth = w,
+                    PixelHeight = h,
+                    Components = jpegComps,
+                    Filter = "DCT",
+                    Rotate = page.Rotate,
+                    PageSize = size,
+                    MarginPt = opt.MarginPt,
+                };
+            }
         }
 
         // 其他情况：解码 → 原始像素 → Flate
@@ -90,7 +93,6 @@ public static class PdfExporter
             Rotate = page.Rotate,
             PageSize = size,
             MarginPt = opt.MarginPt,
-            Crop = null, // 已在像素级应用
         };
     }
 
@@ -115,7 +117,8 @@ public static class PdfExporter
         }
     }
 
-    private static (int w, int h) JpegSize(byte[] d)
+    /// <summary>解析 JPEG 帧头（SOF）：宽、高、通道数、采样精度。</summary>
+    private static (int w, int h, int components, int precision) JpegSof(byte[] d)
     {
         int i = 2;
         while (i < d.Length - 9)
@@ -126,28 +129,14 @@ public static class PdfExporter
             int len = (d[i + 2] << 8) | d[i + 3];
             if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC)
             {
+                int precision = d[i + 4];
                 int h = (d[i + 5] << 8) | d[i + 6];
                 int w = (d[i + 7] << 8) | d[i + 8];
-                return (w, h);
+                int comps = d[i + 9];
+                return (w, h, comps, precision);
             }
             i += 2 + len;
         }
-        throw new InvalidDataException("无法解析 JPEG 尺寸。");
-    }
-
-    private static int JpegComponents(byte[] d)
-    {
-        int i = 2;
-        while (i < d.Length - 9)
-        {
-            if (d[i] != 0xFF) { i++; continue; }
-            byte m = d[i + 1];
-            if (m == 0xD8 || m == 0xD9 || (m >= 0xD0 && m <= 0xD7) || m == 0x01) { i += 2; continue; }
-            int len = (d[i + 2] << 8) | d[i + 3];
-            if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC)
-                return d[i + 9];
-            i += 2 + len;
-        }
-        return 3;
+        throw new InvalidDataException("无法解析 JPEG 帧头。");
     }
 }

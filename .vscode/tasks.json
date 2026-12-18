@@ -1,0 +1,54 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "build",
+        "Img2Pdf.csproj",
+        "--nologo"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "selftest",
+      "type": "process",
+      "command": "${workspaceFolder}/bin/Debug/net10.0-windows/win-x64/Img2Pdf.exe",
+      "args": [
+        "--selftest",
+        "${env:TEMP}/img2pdf-selftest",
+        "msix/Assets/Square150x150Logo.png",
+        "msix/Assets/Square310x310Logo.png"
+      ],
+      "dependsOn": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "probe",
+      "type": "process",
+      "command": "${workspaceFolder}/bin/Debug/net10.0-windows/win-x64/Img2Pdf.exe",
+      "args": [
+        "--probe"
+      ],
+      "dependsOn": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "package-msix",
+      "type": "process",
+      "command": "pwsh",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/build-msix.ps1"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

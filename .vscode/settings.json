@@ -1,0 +1,16 @@
+{
+  "explorer.excludeGitIgnore": false,
+  "files.exclude": {
+    "**/.git": true,
+    "**/.gitignore": false,
+    "**/.gitattributes": false,
+    "**/.vscode": false,
+    "**/.classpath": true,
+    "**/.factorypath": true,
+    "**/.project": true,
+    "**/.settings": true,
+    "**/*.scc": true,
+    "**/*.suo": true,
+    "**/*.vssscc": true
+  }
+}

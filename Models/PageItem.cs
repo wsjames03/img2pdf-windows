@@ -24,7 +24,7 @@ public sealed class PageItem : INotifyPropertyChanged
         set { _rotate = ((value % 360) + 360) % 360; OnPropertyChanged(); OnPropertyChanged(nameof(Thumbnail)); OnPropertyChanged(nameof(RotateLabel)); OnPropertyChanged(nameof(HasRotation)); }
     }
 
-    /// <summary>裁剪区域（归一化，相对原始图像）。null 表示不裁剪。</summary>
+    /// <summary>裁剪区域（归一化，相对旋转后的预览图）。null 表示不裁剪。</summary>
     public CropRect? Crop
     {
         get => _crop;

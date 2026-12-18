@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.3.0] - 2026-12-18
+
+### Fixed
+- 旋转页面的 PDF 页面方向错误：`/Rotate` 与 MediaBox 宽高被重复交换，导致「跟随原图」旋转后页面方向不对、A4 等固定尺寸旋转后显示为横向
+- 裁剪比例锁失效：拖动底角不保持比例、拖动顶角时锚点跟着移动
+- 改变裁剪窗口大小时裁剪框未随图像重新布局，停留在旧像素位置
+- 导出时后台线程访问 UI 线程创建的全尺寸位图可能抛出跨线程异常
+- CMYK JPEG 被误按 DeviceRGB 直嵌导致颜色错乱（现改用 WIC 解码为 RGB）
+- 透明 PNG 的透明区域未合成白色背景，导出后变黑
+- 导出 PDF 的标题含中文时被写成 `?`（改用 UTF-16BE 字符串）
+- 打包脚本：`-OutputDir` 指向仓库根或盘符根时会清空该目录，增加防护
+- 打包脚本在未安装 Windows SDK 时自动下载 `Microsoft.Windows.SDK.BuildTools`（含 makeappx/signtool）
+- 打包脚本构建前显示版本/输出路径/证书等信息并等待回车确认（`-Yes` 可跳过）
+
+### Changed
+- 移除遗留未使用的 `RuntimeCheck.cs` 与 `PdfPageData` 中已不生效的裁剪字段
+- `--selftest` 增加旋转页 MediaBox 方向校验与 A4+旋转用例
+
 ## [1.2.0] - 2026-12-18
 
 ### Changed
