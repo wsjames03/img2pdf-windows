@@ -10,9 +10,10 @@
     <!-- 程序集信息 -->
     <AssemblyName>Img2Pdf</AssemblyName>
     <RootNamespace>Img2Pdf</RootNamespace>
-    <Version>1.0.0</Version>
-    <Product>Img2Pdf</Product>
-    <Description>图片转 PDF — 拖拽排序 · 旋转 · 裁剪</Description>
+    <Version>1.1.0</Version>
+    <Product>图片转PDF小工具</Product>
+    <AssemblyTitle>图片转PDF小工具</AssemblyTitle>
+    <Description>图片转PDF小工具 — 拖拽排序 · 旋转 · 裁剪</Description>
     <Company>Img2Pdf</Company>
     <Copyright>MIT License</Copyright>
 

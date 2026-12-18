@@ -24,7 +24,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         ListPages.ItemsSource = _pages;
         _pages.CollectionChanged += Pages_CollectionChanged;
-        Title = $"Img2Pdf — 图片转 PDF  (v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)})";
+        Title = $"图片转PDF小工具  (v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)})";
 
         Loaded += (_, _) =>
         {

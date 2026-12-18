@@ -64,7 +64,7 @@ public partial class App : Application
             MessageBox.Show(
                 "程序遇到未处理的错误：\n\n" + args.Exception.Message +
                 "\n\n" + args.Exception.StackTrace,
-                "Img2Pdf — 错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                "图片转PDF小工具 — 错误", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
 

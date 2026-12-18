@@ -1,7 +1,7 @@
 <Window x:Class="Img2Pdf.CropWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="裁剪" Height="820" Width="900"
+        Title="裁剪 - 图片转PDF小工具"
         MinHeight="520" MinWidth="640"
         WindowStartupLocation="CenterOwner"
         Background="#1E2228"
