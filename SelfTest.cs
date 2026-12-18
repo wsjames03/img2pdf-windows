@@ -53,6 +53,9 @@ public static class SelfTest
             Export([pngPage], Path.Combine(outDir, "t5_png.pdf"), new ExportOptions());
             Verify(Path.Combine(outDir, "t5_png.pdf"), 1, "PNG→Flate");
 
+            // 用例 6：旋转+裁剪坐标映射（旋转后坐标系 → 原图坐标系）
+            VerifyCropMapping();
+
             Console.WriteLine("全部用例通过。");
             return 0;
         }
@@ -61,6 +64,24 @@ public static class SelfTest
             Console.WriteLine("自测失败：" + ex);
             return 1;
         }
+    }
+
+    private static void VerifyCropMapping()
+    {
+        var c = new CropRect(0.1, 0.2, 0.3, 0.4);
+        ExpectCrop(c, PdfExporter.MapCropToOriginal(c, 0), "映射 0°");
+        ExpectCrop(new CropRect(0.2, 0.6, 0.4, 0.3), PdfExporter.MapCropToOriginal(c, 90), "映射 90°");
+        ExpectCrop(new CropRect(0.6, 0.4, 0.3, 0.4), PdfExporter.MapCropToOriginal(c, 180), "映射 180°");
+        ExpectCrop(new CropRect(0.4, 0.1, 0.4, 0.3), PdfExporter.MapCropToOriginal(c, 270), "映射 270°");
+        Console.WriteLine("  校验通过：旋转+裁剪坐标映射");
+    }
+
+    private static void ExpectCrop(CropRect expected, CropRect actual, string label)
+    {
+        const double eps = 1e-9;
+        Assert(Math.Abs(expected.X - actual.X) < eps && Math.Abs(expected.Y - actual.Y) < eps &&
+               Math.Abs(expected.W - actual.W) < eps && Math.Abs(expected.H - actual.H) < eps,
+               $"{label}: 期望 {expected}，实际 {actual}");
     }
 
     private static void Export(List<PageItem> pages, string path, ExportOptions opt)

@@ -204,20 +204,24 @@ public partial class MainWindow : Window
         if (from < 0) return;
 
         int to;
-        if (target is null)
+        if (target is null || target == src)
         {
-            to = _pages.Count - 1; // 拖到空白处 → 末尾
+            if (target is null) to = _pages.Count - 1; // 拖到空白处 → 末尾
+            else { e.Handled = true; return; }          // 拖回自身 → 不动
         }
         else
         {
-            to = _pages.IndexOf(target);
-            // 落在目标卡片右半边 → 插到其后
-            var pos = e.GetPosition(targetEl);
-            if (pos.X > targetEl!.ActualWidth / 2 && to < _pages.Count - 1) to++;
-            if (to > from) to = Math.Max(from, to - 0);
+            int t = _pages.IndexOf(target);
+            if (t < 0) { e.Handled = true; return; }
+            // 移除 src 后目标卡片的索引（src 在目标之前时会左移一位）
+            int tAfter = from < t ? t - 1 : t;
+            // 落在目标卡片右半边 → 插到其后，否则插到其前
+            bool after = e.GetPosition(targetEl).X > targetEl!.ActualWidth / 2;
+            to = after ? tAfter + 1 : tAfter;
         }
+        to = Math.Clamp(to, 0, _pages.Count - 1);
 
-        if (to != from && to >= 0)
+        if (to != from)
         {
             _pages.Move(from, to);
             ListPages.SelectedItem = src;

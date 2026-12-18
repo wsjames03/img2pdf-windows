@@ -254,12 +254,6 @@ public partial class CropWindow : Window
         UpdateVisuals();
     }
 
-    private void FullCrop_Click(object sender, RoutedEventArgs e)
-    {
-        _cropRect = _imageRect;
-        UpdateVisuals();
-    }
-
     private void CmbRatio_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (CmbRatio?.SelectedItem is not ComboBoxItem item || item.Tag is not string tag) return;

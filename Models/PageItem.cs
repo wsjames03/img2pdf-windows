@@ -65,6 +65,10 @@ public sealed class PageItem : INotifyPropertyChanged
         {
             BitmapSource src = Image.Thumbnail;
 
+            // 裁剪框坐标是相对旋转后图像定义的，所以先旋转再裁剪
+            if (Rotate % 360 != 0)
+                src = new TransformedBitmap(src, new RotateTransform(Rotate));
+
             if (HasCrop)
             {
                 var c = _crop!.Value;
@@ -72,13 +76,12 @@ public sealed class PageItem : INotifyPropertyChanged
                 int y = (int)Math.Round(c.Y * src.PixelHeight);
                 int w = (int)Math.Round(c.W * src.PixelWidth);
                 int h = (int)Math.Round(c.H * src.PixelHeight);
+                x = Math.Clamp(x, 0, src.PixelWidth - 1);
+                y = Math.Clamp(y, 0, src.PixelHeight - 1);
                 w = Math.Max(1, Math.Min(w, src.PixelWidth - x));
                 h = Math.Max(1, Math.Min(h, src.PixelHeight - y));
                 src = new CroppedBitmap(src, new Int32Rect(x, y, w, h));
             }
-
-            if (Rotate % 360 != 0)
-                src = new TransformedBitmap(src, new RotateTransform(Rotate));
 
             return src;
         }
@@ -96,6 +99,4 @@ public sealed class ExportOptions
 {
     public PageSizeMode SizeMode { get; set; } = PageSizeMode.Original;
     public double MarginPt { get; set; } = 0;
-    /// <summary>输出 JPEG 质量（0-100），仅对非 JPEG 源或需要重编码时生效。</summary>
-    public int JpegQuality { get; set; } = 92;
 }

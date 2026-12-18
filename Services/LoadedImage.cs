@@ -138,9 +138,15 @@ public sealed class LoadedImage
 
     private static bool IsGrayscale(byte[] rgb)
     {
-        // 抽样检测，避免全量扫描拖慢大图
+        // 先抽样快速排除彩色图（避免全量扫描拖慢大图），
+        // 抽样通过后再全量确认，防止少量彩色像素被漏检导致误判为灰度。
         int step = Math.Max(3, (rgb.Length / 4096) / 3 * 3);
         for (int i = 0; i < rgb.Length - 2; i += step)
+        {
+            if (Math.Abs(rgb[i] - rgb[i + 1]) > 2 || Math.Abs(rgb[i + 1] - rgb[i + 2]) > 2)
+                return false;
+        }
+        for (int i = 0; i < rgb.Length - 2; i += 3)
         {
             if (Math.Abs(rgb[i] - rgb[i + 1]) > 2 || Math.Abs(rgb[i + 1] - rgb[i + 2]) > 2)
                 return false;

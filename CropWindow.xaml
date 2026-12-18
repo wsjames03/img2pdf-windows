@@ -59,8 +59,7 @@
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Button Content="↺" Width="38" Height="32" Margin="0,0,6,0" Click="RotL_Click" ToolTip="逆时针旋转"/>
           <Button Content="↻" Width="38" Height="32" Margin="0,0,16,0" Click="RotR_Click" ToolTip="顺时针旋转"/>
-          <Button Content="重置裁剪" Padding="12,6" Margin="0,0,6,0" Click="ResetCrop_Click"/>
-          <Button Content="整张图片" Padding="12,6" Margin="0,0,16,0" Click="FullCrop_Click"/>
+          <Button Content="重置裁剪" Padding="12,6" Margin="0,0,16,0" Click="ResetCrop_Click"/>
           <TextBlock Text="比例" VerticalAlignment="Center" Foreground="#C6CDD8" Margin="0,0,6,0"/>
           <ComboBox x:Name="CmbRatio" Width="96" SelectionChanged="CmbRatio_SelectionChanged" SelectedIndex="0">
             <ComboBoxItem Content="自由" Tag="0"/>
