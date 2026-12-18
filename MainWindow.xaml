@@ -1,0 +1,168 @@
+<Window x:Class="Img2Pdf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Img2Pdf — 图片转 PDF"
+        Height="760" Width="1180"
+        MinHeight="480" MinWidth="760"
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True"
+        Drop="Window_Drop" DragOver="Window_DragOver" DragLeave="Window_DragLeave"
+        Background="#F7F8FA"
+        FontFamily="Microsoft YaHei UI" FontSize="13">
+  <Window.Resources>
+    <Style x:Key="ToolButton" TargetType="Button">
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#D6DAE0"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" CornerRadius="6" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#EEF3FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#8CADF0"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+      <Setter Property="Background" Value="#2F6FEB"/>
+      <Setter Property="BorderBrush" Value="#2F6FEB"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="18,7"/>
+    </Style>
+
+    <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- 工具栏 -->
+    <Border Grid.Row="0" Background="White" BorderBrush="#E3E6EB" BorderThickness="0,0,0,1" Padding="12,10">
+      <Grid>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="BtnAdd" Style="{StaticResource ToolButton}" Content="＋ 添加图片" Click="BtnAdd_Click"/>
+          <Button x:Name="BtnClear" Style="{StaticResource ToolButton}" Content="清空" Click="BtnClear_Click"/>
+          <Border Width="1" Background="#E3E6EB" Margin="8,2"/>
+          <Button x:Name="BtnRotateL" Style="{StaticResource ToolButton}" Content="↺ 左转 90°" Click="BtnRotateL_Click" ToolTip="快捷键 ["/>
+          <Button x:Name="BtnRotateR" Style="{StaticResource ToolButton}" Content="↻ 右转 90°" Click="BtnRotateR_Click" ToolTip="快捷键 ]"/>
+          <Button x:Name="BtnCrop" Style="{StaticResource ToolButton}" Content="✂ 裁剪" Click="BtnCrop_Click"/>
+          <Button x:Name="BtnReset" Style="{StaticResource ToolButton}" Content="还原" Click="BtnReset_Click"/>
+          <Border Width="1" Background="#E3E6EB" Margin="8,2"/>
+          <TextBlock Text="页面尺寸" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#5A6270"/>
+          <ComboBox x:Name="CmbSize" Width="118" VerticalAlignment="Center" SelectedIndex="0">
+            <ComboBoxItem Content="跟随原图" Tag="Original"/>
+            <ComboBoxItem Content="A4" Tag="A4"/>
+            <ComboBoxItem Content="A3" Tag="A3"/>
+            <ComboBoxItem Content="Letter" Tag="Letter"/>
+          </ComboBox>
+          <TextBlock Text="留白" VerticalAlignment="Center" Margin="12,0,6,0" Foreground="#5A6270"/>
+          <ComboBox x:Name="CmbMargin" Width="88" VerticalAlignment="Center" SelectedIndex="0">
+            <ComboBoxItem Content="无" Tag="0"/>
+            <ComboBoxItem Content="10pt" Tag="10"/>
+            <ComboBoxItem Content="20pt" Tag="20"/>
+            <ComboBoxItem Content="30pt" Tag="30"/>
+          </ComboBox>
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <TextBlock x:Name="TxtCount" VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#5A6270"/>
+          <Button x:Name="BtnExport" Style="{StaticResource PrimaryButton}" Content="导出 PDF" Click="BtnExport_Click"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- 主区域 -->
+    <Grid Grid.Row="1">
+      <ListBox x:Name="ListPages" Margin="10" Background="Transparent" BorderThickness="0"
+               SelectionMode="Extended"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ScrollViewer.VerticalScrollBarVisibility="Auto"
+               AllowDrop="True"
+               PreviewMouseLeftButtonDown="ListPages_PreviewMouseLeftButtonDown"
+               PreviewMouseMove="ListPages_PreviewMouseMove"
+               DragOver="ListPages_DragOver"
+               Drop="ListPages_Drop"
+               KeyDown="ListPages_KeyDown"
+               SelectionChanged="ListPages_SelectionChanged">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate>
+            <WrapPanel Orientation="Horizontal"/>
+          </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Border Width="186" Margin="6" Background="White" CornerRadius="8"
+                    BorderBrush="#E3E6EB" BorderThickness="1" Padding="8">
+              <StackPanel>
+                <Grid Height="206">
+                  <Border Background="#F2F4F7" CornerRadius="4"/>
+                  <Image Source="{Binding Thumbnail}" Stretch="Uniform" Margin="5"/>
+                  <Border HorizontalAlignment="Left" VerticalAlignment="Top"
+                          Background="#99202F2F" CornerRadius="4,0,4,0" Padding="7,2">
+                    <TextBlock Text="{Binding IndexLabel}" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+                  </Border>
+                  <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Orientation="Horizontal">
+                    <Border Background="#CC2F6FEB" CornerRadius="4" Padding="5,1" Margin="0,0,3,0"
+                            Visibility="{Binding HasCrop, Converter={StaticResource BoolToVis}}">
+                      <TextBlock Text="裁剪" Foreground="White" FontSize="11"/>
+                    </Border>
+                    <Border Background="#CC444444" CornerRadius="4" Padding="5,1"
+                            Visibility="{Binding HasRotation, Converter={StaticResource BoolToVis}}">
+                      <TextBlock Text="{Binding RotateLabel}" Foreground="White" FontSize="11"/>
+                    </Border>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="{Binding DisplayName}" Margin="2,8,2,2" TextTrimming="CharacterEllipsis"
+                           Foreground="#2A3140" FontSize="12"/>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- 空状态 -->
+      <Border x:Name="EmptyHint" Background="Transparent" IsHitTestVisible="False">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+          <TextBlock Text="把图片拖到这里" FontSize="26" Foreground="#9AA3B0" HorizontalAlignment="Center"/>
+          <TextBlock Text="支持 JPG / PNG / BMP / TIFF / GIF · 可一次拖入多个文件或整个文件夹"
+                     FontSize="13" Foreground="#B3BAC6" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+        </StackPanel>
+      </Border>
+
+      <!-- 拖拽高亮 -->
+      <Border x:Name="DropOverlay" Visibility="Collapsed" IsHitTestVisible="False"
+              BorderBrush="#2F6FEB" BorderThickness="3">
+        <Border Background="#222F6FEB"/>
+      </Border>
+    </Grid>
+
+    <!-- 状态栏 -->
+    <Border Grid.Row="2" Background="White" BorderBrush="#E3E6EB" BorderThickness="0,1,0,0" Padding="14,7">
+      <Grid>
+        <TextBlock x:Name="TxtStatus" VerticalAlignment="Center" Foreground="#5A6270" TextTrimming="CharacterEllipsis"/>
+        <ProgressBar x:Name="Progress" Width="180" Height="6" HorizontalAlignment="Right"
+                     VerticalAlignment="Center" Visibility="Collapsed"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

@@ -1,0 +1,10 @@
+# Build outputs
+bin/
+obj/
+dist/
+
+# IDE / user files
+.vs/
+*.user
+*.suo
+.idea/

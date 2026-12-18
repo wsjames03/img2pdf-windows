@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+
+    <!-- 程序集信息 -->
+    <AssemblyName>Img2Pdf</AssemblyName>
+    <RootNamespace>Img2Pdf</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Img2Pdf</Product>
+    <Description>图片转 PDF — 拖拽排序 · 旋转 · 裁剪</Description>
+    <Company>Img2Pdf</Company>
+    <Copyright>MIT License</Copyright>
+
+    <!-- 单文件 + 框架依赖：体积小，要求目标机器安装 .NET 10 Desktop Runtime -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- 内置 WPF 的裁剪/旋转能力，无需任何 NuGet 包 -->
+  </PropertyGroup>
+
+</Project>
