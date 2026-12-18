@@ -1,4 +1,6 @@
-# 图片转PDF小工具（Img2Pdf）
+# 图片转PDF小工具（img2pdf-windows）
+
+> 仓库名 `img2pdf-windows`；程序集/进程内部名沿用 `Img2Pdf`。
 
 Windows 桌面小工具：把图片拖进来，排序、旋转、裁剪，一键导出 PDF。
 
@@ -208,6 +210,15 @@ Img2Pdf.exe --shot out.png --crop 图.jpg # 离屏渲染裁剪窗口
 
 ---
 
+## 发版到 GitHub Releases
+
+1. 递增版本号（改 `Img2Pdf.csproj` 的 `<Version>` 或 `build-msix.ps1 -Version`）
+2. 运行 `pwsh -File build-msix.ps1` 生成 `dist-msix\Img2Pdf_msix_package.zip`
+3. 在 GitHub 创建 Release（tag 如 `v1.3.0`），把 zip 作为附件上传（二进制不进 git）
+4. Release 说明可参考 [.github/RELEASE_NOTES_v1.2.0.md](.github/RELEASE_NOTES_v1.2.0.md)；版本变更记录见 [CHANGELOG.md](CHANGELOG.md)
+
+---
+
 ## License
 
-MIT
+MIT，见 [LICENSE](LICENSE)。
