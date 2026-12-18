@@ -3,7 +3,9 @@
     图片转PDF小工具 — 一键构建与 MSIX 打包脚本
 
 .DESCRIPTION
-    技术路线：WPF + .NET 10 自包含单文件发布 → 自签名 MSIX 安装包 → 可覆盖升级的分发目录。
+    技术路线：WPF + .NET 10 自包含发布 → 自签名 MSIX 安装包 → 可覆盖升级的分发目录。
+    注意：MSIX 内不采用单文件自解压（PublishSingleFile），而是打包完整自包含输出目录，
+          避免运行时向 TEMP 解压原生 DLL 失败（0x8000809F / 0x800080A0）。
 
     按顺序完成：
       1. 检查工具链（dotnet / makeappx / signtool）
@@ -26,6 +28,10 @@
 
 .PARAMETER CertThumbprint
     直接指定证书指纹，优先于 thumbprint.txt。
+
+.PARAMETER NewCert
+    当签名证书在本机不存在时，自动生成新的自签名证书并更新 signing\（等同先运行 new-signing-cert.ps1 -Force）。
+    注意：换证书后，已安装旧版的用户需重新运行一次新的 install-cert.bat。
 
 .PARAMETER Version
     覆盖版本号（如 1.3.0，脚本会补成 4 段）。默认读取 Img2Pdf.csproj 的 <Version>。
@@ -52,6 +58,7 @@ param(
     [string]$OutputDir,
     [string]$SigningDir,
     [string]$CertThumbprint,
+    [switch]$NewCert,
     [string]$Version,
     [switch]$SkipProbe,
     [string]$BuildToolsVersion = "10.0.26100.9457",
@@ -158,8 +165,46 @@ if (-not $thumb) {
     $thumb = (Get-Content $thumbFile).Trim()
 }
 
-$cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $thumb } | Select-Object -First 1
-if (-not $cert) { Fail "当前用户证书存储 (Cert:\CurrentUser\My) 中找不到指纹 $thumb 的证书。" }
+function Find-SigningCert([string]$t) {
+    return Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $t } | Select-Object -First 1
+}
+
+$cert = Find-SigningCert $thumb
+
+if (-not $cert -and $NewCert) {
+    Write-Info "证书 $thumb 不在本机，按 -NewCert 生成新证书…"
+    $newCertScript = Join-Path $RepoRoot "new-signing-cert.ps1"
+    if (-not (Test-Path $newCertScript)) { Fail "找不到 $newCertScript" }
+    try {
+        & $newCertScript -Force -SigningDir (Join-Path $RepoRoot "signing")
+    } catch {
+        Fail "生成新证书失败：$($_.Exception.Message)"
+    }
+    $SigningDir = Join-Path $RepoRoot "signing"
+    $thumb = (Get-Content (Join-Path $SigningDir "thumbprint.txt")).Trim()
+    $cert = Find-SigningCert $thumb
+}
+
+if (-not $cert) {
+    Write-Host ""
+    Write-Host "[FAILED] 当前用户证书存储 (Cert:\CurrentUser\My) 中找不到指纹 $thumb 的证书。" -ForegroundColor Red
+    Write-Host @"
+
+  原因：自签名证书的私钥只保存在生成它的那台电脑 / 用户证书存储中。
+        仓库里的 signing\ 只有公钥 .cer 和指纹，不包含私钥，换电脑后证书不存在。
+
+  解决方法（任选其一，在该电脑上执行）：
+   1) 本机生成新证书并更新 signing\：
+        pwsh -File new-signing-cert.ps1 -Force
+      然后重新运行 build-msix.ps1（或直接：pwsh -File build-msix.ps1 -NewCert 一步完成）
+      注意：换证书后，已安装旧版的用户需重新运行一次新的 install-cert.bat。
+   2) 从原电脑导出的同一证书 PFX 导入（保持覆盖升级连续性）：
+        pwsh -File new-signing-cert.ps1 -ImportPfx <证书.pfx> -PfxPassword <密码> -Force
+   3) 本机已有其他签名证书时直接指定指纹：
+        pwsh -File build-msix.ps1 -CertThumbprint <指纹>
+"@ -ForegroundColor Yellow
+    exit 1
+}
 if (-not $cert.HasPrivateKey) { Fail "证书 $thumb 没有私钥，无法签名。" }
 Write-Ok "证书: $($cert.Subject)  到期 $($cert.NotAfter.ToString('yyyy-MM-dd'))"
 Write-Info "指纹: $thumb"
@@ -213,17 +258,19 @@ if ($Yes) {
 # 3. 自包含发布
 # ---------------------------------------------------------------------------
 Write-Host ""
-Write-Host "[1/6] 发布自包含单文件主程序（win-x64，自带 .NET 运行时）" -ForegroundColor Cyan
+Write-Host "[1/6] 发布自包含主程序（win-x64，自带 .NET 运行时，非单文件）" -ForegroundColor Cyan
 if (Test-Path $StagingDir) { Remove-Item $StagingDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
 
 & dotnet publish $Csproj -c $Configuration -r win-x64 --self-contained true `
-    -p:PublishSingleFile=true -o $StagingDir --nologo -v q
+    -p:PublishSingleFile=false -o $StagingDir --nologo -v q
 if ($LASTEXITCODE -ne 0) { Fail "dotnet publish 失败（退出码 $LASTEXITCODE）" }
 
 $stagedExe = Join-Path $StagingDir "Img2Pdf.exe"
 if (-not (Test-Path $stagedExe)) { Fail "发布后未找到 $stagedExe" }
-Write-Ok ("Img2Pdf.exe  {0:0.0} MB" -f ((Get-Item $stagedExe).Length / 1MB))
+$stagedFiles = @(Get-ChildItem $StagingDir -Recurse -File)
+$stagedSize = ($stagedFiles | Measure-Object Length -Sum).Sum
+Write-Ok ("Img2Pdf.exe + {0} 个运行时文件，共 {1:0.0} MB" -f ($stagedFiles.Count - 1), ($stagedSize / 1MB))
 
 # ---------------------------------------------------------------------------
 # 4. 图标与清单
@@ -281,7 +328,14 @@ if ($SkipProbe) {
     if ($probe.ExitCode -eq 0) {
         Write-Ok "窗口可正常初始化"
     } else {
-        Fail "--probe 失败（退出码 $($probe.ExitCode)）"
+        $code = [int]$probe.ExitCode
+        $hex = '{0:X8}' -f [BitConverter]::ToUInt32([BitConverter]::GetBytes($code), 0)
+        $hint = if ($hex -eq '8000809F' -or $hex -eq '800080A0') {
+            "`n  0x$hex 表示程序向 TEMP 解压文件失败（权限/杀软/临时目录异常）。`n  当前打包已改用非单文件发布，正常不会再触发；若仍出现请检查 TEMP 目录或加 -SkipProbe。"
+        } else {
+            "`n  可能是当前会话无法创建窗口（远程/无桌面会话）或程序初始化异常；可加 -SkipProbe 跳过冒烟继续打包。"
+        }
+        Fail "--probe 失败（退出码 $code / 0x$hex）$hint"
     }
 }
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.1] - 2026-12-18
+
+### Added
+- `new-signing-cert.ps1`：在新电脑上生成 / 导入（PFX）/ 导出（PFX）MSIX 签名证书并更新 `signing\`
+- `build-msix.ps1 -NewCert`：证书缺失时自动生成新证书后继续构建
+- 证书缺失时输出原因与解决步骤提示；`.gitignore` 忽略 `*.pfx` 私钥文件
+
+### Fixed
+- MSIX 打包改为非单文件自包含发布（`PublishSingleFile=false`），修复在某些电脑上 `--probe` / 启动时因向 TEMP 解压原生 DLL 失败而退出（`0x8000809F` / `0x800080A0`，退出码 -2147450720）的问题
+- `--probe` 失败时输出十六进制错误码与排查提示
+
 ## [1.3.0] - 2026-12-18
 
 ### Fixed
